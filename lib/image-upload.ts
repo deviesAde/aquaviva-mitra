@@ -137,7 +137,8 @@ export async function uploadImageToBlob(
 
   if (!response.ok || !payload?.url) {
     throw new Error(
-      payload?.error || "Gagal mengunggah foto ke server. Silakan coba lagi."
+      payload?.error ||
+        `Gagal mengunggah foto ke server (HTTP ${response.status}). Silakan coba lagi.`
     );
   }
 

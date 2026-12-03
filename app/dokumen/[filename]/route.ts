@@ -1,5 +1,6 @@
-import { BlobNotFoundError, get } from "@vercel/blob";
+import { BlobNotFoundError } from "@vercel/blob";
 import { NextRequest, NextResponse } from "next/server";
+import { getBlobWithFallback } from "@/lib/blob-storage";
 
 const FILENAME_PATTERN =
   /^(ktp|lokasi)-[a-z0-9-]+-[a-f0-9]{16}\.(jpg|png|webp)$/;
@@ -30,12 +31,7 @@ export async function GET(
   }
 
   try {
-    const blobAccess =
-      process.env.BLOB_ACCESS === "private" ? "private" : "public";
-    const result = await get(`pendaftaran/${filename}`, {
-      access: blobAccess,
-      useCache: false,
-    });
+    const result = await getBlobWithFallback(`pendaftaran/${filename}`);
 
     if (!result || result.statusCode !== 200 || !result.stream) {
       return new NextResponse("Dokumen tidak ditemukan.", {

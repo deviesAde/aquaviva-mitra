@@ -1,6 +1,14 @@
 import { randomBytes } from "node:crypto";
-import { put } from "@vercel/blob";
+import {
+  BlobAccessError,
+  BlobError,
+  BlobServiceNotAvailable,
+  BlobServiceRateLimited,
+  BlobStoreNotFoundError,
+  BlobStoreSuspendedError,
+} from "@vercel/blob";
 import { NextRequest, NextResponse } from "next/server";
+import { putBlobWithFallback } from "@/lib/blob-storage";
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
@@ -63,9 +71,62 @@ function resolveOrigin(request: NextRequest): string {
   return request.nextUrl.origin;
 }
 
+function formatUploadError(error: unknown): { message: string; status: number } {
+  if (error instanceof BlobAccessError) {
+    return {
+      status: 500,
+      message:
+        "Akses Vercel Blob ditolak. Pastikan BLOB_READ_WRITE_TOKEN valid dan terhubung ke Blob store proyek.",
+    };
+  }
+  if (error instanceof BlobStoreNotFoundError) {
+    return {
+      status: 500,
+      message:
+        "Vercel Blob store tidak ditemukan. Periksa kembali koneksi storage dan BLOB_READ_WRITE_TOKEN.",
+    };
+  }
+  if (error instanceof BlobStoreSuspendedError) {
+    return {
+      status: 500,
+      message: "Vercel Blob store sedang ditangguhkan (suspended).",
+    };
+  }
+  if (error instanceof BlobServiceRateLimited) {
+    return {
+      status: 429,
+      message: "Terlalu banyak permintaan ke Vercel Blob. Coba lagi sebentar.",
+    };
+  }
+  if (error instanceof BlobServiceNotAvailable) {
+    return {
+      status: 503,
+      message:
+        "Layanan Vercel Blob sedang tidak tersedia. Silakan coba beberapa saat lagi.",
+    };
+  }
+  if (error instanceof BlobError) {
+    return {
+      status: 500,
+      message: `Gagal menyimpan foto ke Vercel Blob: ${error.message}`,
+    };
+  }
+  if (error instanceof Error) {
+    return {
+      status: 500,
+      message: `Gagal mengunggah foto: ${error.message}`,
+    };
+  }
+  return {
+    status: 500,
+    message: "Terjadi kesalahan saat mengunggah foto. Silakan coba lagi.",
+  };
+}
+
 export async function POST(request: NextRequest) {
   try {
-    if (!process.env.BLOB_READ_WRITE_TOKEN) {
+    const token = process.env.BLOB_READ_WRITE_TOKEN?.trim();
+    if (!token) {
       return NextResponse.json(
         {
           error:
@@ -126,15 +187,8 @@ export async function POST(request: NextRequest) {
     const randomHex = randomBytes(8).toString("hex");
     const filename = `${kind}-${slug}-${randomHex}.${ext}`;
     const pathname = `pendaftaran/${filename}`;
-    const blobAccess =
-      process.env.BLOB_ACCESS === "private" ? "private" : "public";
 
-    await put(pathname, buffer, {
-      access: blobAccess,
-      addRandomSuffix: false,
-      contentType: mimeType,
-      ttlDays: 30,
-    });
+    await putBlobWithFallback(pathname, buffer, mimeType);
 
     const origin = resolveOrigin(request);
     const customUrl = `${origin}/dokumen/${filename}`;
@@ -145,9 +199,7 @@ export async function POST(request: NextRequest) {
     });
   } catch (error) {
     console.error("Upload foto gagal:", error);
-    return NextResponse.json(
-      { error: "Terjadi kesalahan saat mengunggah foto. Silakan coba lagi." },
-      { status: 500 }
-    );
+    const { message, status } = formatUploadError(error);
+    return NextResponse.json({ error: message }, { status });
   }
 }
